@@ -102,6 +102,8 @@ public class MainActivity extends Activity {
     int loginLinkClicks;
     boolean openedLoginUrl;
     boolean manualCheck;
+    boolean manualMode;        // 사용자가 사이트 화면에서 직접 로그인하는 중
+    boolean twoStepPrompted;   // 2단계 인증 완료를 사용자에게 요청했음
     int loginToken;
     String lastAlert;
     long loginStartedAt;
@@ -190,6 +192,14 @@ public class MainActivity extends Activity {
             public void onClick(View v) { startLogin(); }
         });
         loginPanel.addView(loginBtn, new LinearLayout.LayoutParams(-1, dp(52)));
+
+        // 2단계 인증 등으로 자동 로그인이 안 될 때: 사이트 화면을 열어 직접 로그인
+        Button manual = flatButton("사이트에서 직접 로그인하기 (2단계 인증 등)");
+        manual.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { startManualLogin(); }
+        });
+        loginPanel.addView(manual, new LinearLayout.LayoutParams(-1, dp(48)));
+
         loginStatus = text("", 14, false);
         loginStatus.setPadding(0, dp(12), 0, 0);
         loginPanel.addView(loginStatus);
@@ -381,15 +391,38 @@ public class MainActivity extends Activity {
 
         pendingId = id;
         pendingPw = pw;
-        submitted = false;
-        loginLinkClicks = 0;
-        openedLoginUrl = false;
-        final int token = ++loginToken;
-        lastAlert = null;
-        loginStartedAt = System.currentTimeMillis();
+        beginLogin(false);
         showStage(Stage.LOGGING_IN);
         loginStatus.setText("포털에서 로그인 페이지로 들어가는 중…");
         web.loadUrl(PORTAL_URL);   // 메인 페이지 → '로그인' 버튼 → 통합로그인 순서로 들어간다
+    }
+
+    /** 사용자가 사이트 화면에서 직접 로그인(2단계 인증 포함). 앱은 완료만 감지한다. */
+    void startManualLogin() {
+        if (saveId.isChecked() && !idInput.getText().toString().trim().isEmpty()) {
+            getPreferences(MODE_PRIVATE).edit()
+                    .putString("id", idInput.getText().toString().trim()).apply();
+        }
+        pendingId = idInput.getText().toString().trim();
+        pendingPw = null;
+        hideKeyboard();
+        beginLogin(true);
+        showStage(Stage.LOGGING_IN);
+        searchStatus.setText("");
+        web.loadUrl(PORTAL_URL);
+        toast("사이트에서 직접 로그인해 주세요. 로그인되면 자동으로 다음 화면으로 넘어갑니다.");
+        setSiteVisible(true);    // 사이트 화면을 띄워 직접 로그인
+    }
+
+    void beginLogin(boolean manual) {
+        submitted = false;
+        loginLinkClicks = 0;
+        openedLoginUrl = false;
+        manualMode = manual;
+        twoStepPrompted = false;
+        final int token = ++loginToken;
+        lastAlert = null;
+        loginStartedAt = System.currentTimeMillis();
         ui.postDelayed(new Runnable() { public void run() { if (token == loginToken) loginTimeoutCheck(); } }, LOGIN_TIMEOUT_MS);
     }
 
@@ -419,7 +452,10 @@ public class MainActivity extends Activity {
                 }
 
                 // LOGGING_IN
-                if (loggedIn || (submitted && leftLoginPage)) { onLoggedIn(); return; }
+                if (loggedIn || ((submitted || manualMode) && leftLoginPage)) { onLoggedIn(); return; }
+
+                // 사용자가 직접 로그인하는 중에는 자동 입력하지 않고 완료만 기다린다
+                if (manualMode) { recheckSoon(); return; }
 
                 if (hasPw && !submitted) {
                     loginStatus.setText("로그인하는 중… (10~20초 걸릴 수 있어요)");
@@ -428,13 +464,25 @@ public class MainActivity extends Activity {
                     lastAlert = null;
                     js("doLogin(" + q(pendingId) + "," + q(pendingPw) + ")", new ValueCallback<String>() {
                         public void onReceiveValue(String r) {
-                            if (!"submitted".equals(r)) loginFailed("로그인 입력칸을 찾지 못했어요. '사이트 화면 보기'로 직접 로그인해 보세요. (" + r + ")");
+                            if (!"submitted".equals(r)) loginFailed("로그인 입력칸을 찾지 못했어요. '사이트에서 직접 로그인하기'로 해 보세요. (" + r + ")");
                             else recheckSoon();   // 화면 이동 없이 처리되는 로그인도 다시 확인
                         }
                     });
                     return;
                 }
                 if (submitted && lastAlert != null) { loginFailed(lastAlert); return; }
+                // 비밀번호는 넘어갔는데(=칸이 사라짐) 로그인은 안 됐고 로그인 페이지에 머묾 → 2단계 인증 화면으로 보고 직접 완료를 요청
+                if (submitted && !hasPw && !twoStepPrompted
+                        && System.currentTimeMillis() - submittedAt > 3500) {
+                    twoStepPrompted = true;
+                    manualMode = true;
+                    loginStatus.setText("본인 확인(2단계 인증)이 필요해요.");
+                    searchStatus.setText("");
+                    toast("본인 확인을 완료해 주세요. 끝나면 자동으로 넘어갑니다.");
+                    setSiteVisible(true);
+                    recheckSoon();
+                    return;
+                }
                 if (hasPw && submitted && System.currentTimeMillis() - submittedAt > 8000) {
                     loginFailed("아이디 또는 비밀번호를 확인해 주세요.");
                     return;
@@ -471,10 +519,18 @@ public class MainActivity extends Activity {
     }
 
     void loginTimeoutCheck() {
-        if (stage == Stage.LOGGING_IN && System.currentTimeMillis() - loginStartedAt >= LOGIN_TIMEOUT_MS - 100)
-            loginFailed(submitted
-                    ? "로그인이 됐는지 확인하지 못했어요. '사이트 화면 보기'로 상황을 확인해 주세요. 사이트에서 직접 로그인한 뒤 '앱 화면으로'를 누르면 이어서 쓸 수 있어요."
-                    : "로그인 입력칸을 찾지 못했어요. '사이트 화면 보기'로 직접 로그인한 뒤 '앱 화면으로'를 눌러 주세요.");
+        if (stage != Stage.LOGGING_IN) return;
+        if (System.currentTimeMillis() - loginStartedAt < LOGIN_TIMEOUT_MS - 100) return;
+        // 직접 로그인/2단계 인증 중에는 시간 제한 없이 계속 기다린다 (사람이 입력 중)
+        if (manualMode || twoStepPrompted) {
+            final int token = loginToken;
+            ui.postDelayed(new Runnable() { public void run() { if (token == loginToken) loginTimeoutCheck(); } }, LOGIN_TIMEOUT_MS);
+            recheckSoon();
+            return;
+        }
+        loginFailed(submitted
+                ? "로그인이 됐는지 확인하지 못했어요. '사이트에서 직접 로그인하기'로 로그인해 주세요."
+                : "로그인 입력칸을 찾지 못했어요. '사이트에서 직접 로그인하기'로 로그인해 주세요.");
     }
 
     void loginFailed(String msg) {
@@ -486,11 +542,19 @@ public class MainActivity extends Activity {
     }
 
     void onLoggedIn() {
+        if (recheckTask != null) ui.removeCallbacks(recheckTask);
+        loginToken++;              // 남아 있는 로그인 확인/시간제한 예약을 무효화
+        manualMode = false;
+        twoStepPrompted = false;
         pendingPw = null;
         pwInput.setText("");
         String id = pendingId != null ? pendingId : getPreferences(MODE_PRIVATE).getString("id", "");
         userLabel.setText(id.isEmpty() ? "로그인됨" : id + " 님 로그인됨");
         CookieManager.getInstance().flush();
+        // 직접 로그인/2단계 인증 때문에 사이트 화면이 떠 있었다면 앱 화면으로 되돌린다
+        appLayer.setVisibility(View.VISIBLE);
+        toggleBtn.setText("사이트 화면 보기");
+        setWebInputEnabled(false);
         startOpeningHandbook();
     }
 
