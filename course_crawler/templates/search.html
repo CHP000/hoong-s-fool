@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="top">
+  <h1>개설과목 조회</h1>
+  <span>{{ user }} 님 · <a href="{{ url_for('logout') }}">로그아웃</a></span>
+</div>
+<form class="card" method="post">
+  <div class="row">
+    <div><label>연도</label><input type="text" name="year" value="{{ form.year }}" required></div>
+    <div><label>학기</label><input type="text" name="semester" value="{{ form.semester }}" placeholder="1학기" required></div>
+    <div><label>구분</label><input type="text" name="category" value="{{ form.category }}" placeholder="학부"></div>
+    <div><label>대학/학과</label><input type="text" name="department" value="{{ form.department }}" placeholder="공과대학"></div>
+    <div><label>전공</label><input type="text" name="major" value="{{ form.major }}" placeholder="컴퓨터과학과"></div>
+  </div>
+  <label><input type="checkbox" name="with_syllabus" {% if form.with_syllabus %}checked{% endif %}> 강의계획서도 가져오기 (느려짐)</label>
+  <button type="submit" data-busy="조회 중… (1분 이상 걸릴 수 있어요)">조회</button>
+</form>
+
+{% if courses is not none %}
+  <p>{{ courses|length }}개 과목 {% if courses %}· <a href="{{ url_for('download') }}">CSV 다운로드</a>{% endif %}</p>
+  {% if courses %}
+  <table>
+    <tr><th>학정번호</th><th>과목명</th><th>학점</th><th>시간</th><th>원본 / 강의계획서</th></tr>
+    {% for c in courses %}
+    <tr>
+      <td>{{ c.code }}</td><td>{{ c.name }}</td><td>{{ c.credit }}</td><td>{{ c.time }}</td>
+      <td>
+        <small>{{ c.raw|join(' | ') }}</small>
+        {% if c.syllabus %}<details><summary>강의계획서</summary><pre>{{ c.syllabus }}</pre></details>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+{% endif %}
+{% endblock %}
