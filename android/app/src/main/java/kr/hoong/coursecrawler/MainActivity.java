@@ -68,13 +68,20 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
 
-    static final String START_URL =
+    /** 1단계: 연세 통합로그인 */
+    static final String LOGIN_URL = "https://infra.yonsei.ac.kr/sso/PmSSOService";
+    static final String LOGIN_HOST = "infra.yonsei.ac.kr";
+    /** 2단계: 로그인 후 포털로 이동해서 수강편람 메뉴를 연다 */
+    static final String PORTAL_URL = "https://portal.yonsei.ac.kr/ui/index.html#";
+    /** 포털 메뉴를 못 찾았을 때 마지막으로 시도하는 학사 편람 주소 */
+    static final String HANDBOOK_FALLBACK_URL =
             "https://underwood1.yonsei.ac.kr/com/lgin/SsoCtr/initExtPageWork.do?link=handbStdntMobl";
+    static final long HANDBOOK_TIMEOUT_MS = 45000;
     static final int BLUE = 0xFF003876;
     static final long SETTLE_MS = 1800;      // 마지막 페이지 로딩 후 이만큼 조용하면 '다 열렸다'고 본다
     static final long LOGIN_TIMEOUT_MS = 30000;
 
-    enum Stage { CHECKING, LOGIN_FORM, LOGGING_IN, READY }
+    enum Stage { CHECKING, LOGIN_FORM, LOGGING_IN, OPENING_HANDBOOK, READY }
 
     final Handler ui = new Handler(Looper.getMainLooper());
     String helperJs;
@@ -93,6 +100,7 @@ public class MainActivity extends Activity {
     boolean submitted;
     long submittedAt;
     boolean clickedLoginLink;
+    boolean manualCheck;
     int loginToken;
     String lastAlert;
     long loginStartedAt;
@@ -154,7 +162,7 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         showStage(Stage.CHECKING);
-        web.loadUrl(START_URL);   // 저장된 쿠키로 이미 로그인돼 있는지부터 확인
+        web.loadUrl(PORTAL_URL);   // 저장된 쿠키로 이미 로그인돼 있는지부터 확인
     }
 
     void buildLoginPanel(LinearLayout parent) {
@@ -247,9 +255,10 @@ public class MainActivity extends Activity {
 
     void showStage(Stage s) {
         stage = s;
-        loginPanel.setVisibility(s == Stage.READY ? View.GONE : View.VISIBLE);
-        searchPanel.setVisibility(s == Stage.READY ? View.VISIBLE : View.GONE);
-        boolean working = s == Stage.CHECKING || s == Stage.LOGGING_IN;
+        boolean inside = s == Stage.READY || s == Stage.OPENING_HANDBOOK;
+        loginPanel.setVisibility(inside ? View.GONE : View.VISIBLE);
+        searchPanel.setVisibility(inside ? View.VISIBLE : View.GONE);
+        boolean working = s == Stage.CHECKING || s == Stage.LOGGING_IN || s == Stage.OPENING_HANDBOOK;
         busy.setVisibility(working ? View.VISIBLE : View.GONE);
         loginBtn.setEnabled(!working);
         if (s == Stage.CHECKING) loginStatus.setText("학교 사이트에 접속하는 중…");
@@ -261,9 +270,12 @@ public class MainActivity extends Activity {
         setWebInputEnabled(show);
         if (show) return;
         if (stage == Stage.READY) {
-            if (formBox.getChildCount() == 0) loadForm();
+            loadForm();     // 사이트 화면에서 직접 수강편람을 열었을 수 있으니 다시 읽는다
+        } else if (stage == Stage.OPENING_HANDBOOK) {
+            stepHandbook();
         } else if (stage == Stage.LOGIN_FORM) {
             // 사이트 화면에서 직접 로그인했을 수 있으니 다시 확인
+            manualCheck = true;
             showStage(Stage.CHECKING);
             checkLogin();
         }
@@ -313,7 +325,8 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean user, android.os.Message msg) {
-                openPopupWindow(msg);   // 새 창으로 뜨는 강의계획서
+                if (popupCb != null) openPopupWindow(msg);   // 새 창으로 뜨는 강의계획서
+                else openInMainWindow(msg);                  // 그 밖의 새 창(수강편람 등)은 앱 화면 안에서 연다
                 return true;
             }
         });
@@ -334,6 +347,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (stage == Stage.CHECKING || stage == Stage.LOGGING_IN) checkLogin();
+        else if (stage == Stage.OPENING_HANDBOOK) stepHandbook();
     }
 
     /** helper(crawler.js)를 넣은 뒤 window.__cc.<call> 을 실행하고 결과 문자열을 돌려준다. */
@@ -373,7 +387,7 @@ public class MainActivity extends Activity {
         loginStartedAt = System.currentTimeMillis();
         showStage(Stage.LOGGING_IN);
         loginStatus.setText("로그인하는 중… (10~20초 걸릴 수 있어요)");
-        web.loadUrl(START_URL);
+        web.loadUrl(LOGIN_URL);
         ui.postDelayed(new Runnable() { public void run() { if (token == loginToken) loginTimeoutCheck(); } }, LOGIN_TIMEOUT_MS);
     }
 
@@ -387,16 +401,23 @@ public class MainActivity extends Activity {
                 boolean hasPw = st.optBoolean("hasPw");
                 boolean loggedIn = st.optBoolean("loggedIn");
                 boolean hasLoginLink = st.optBoolean("hasLoginLink");
+                String host = st.optString("host");
+                String url = st.optString("url");
+                // 로그인 페이지(infra)를 벗어나 메인화면으로 넘어갔는지
+                boolean leftLoginPage = !hasPw && !host.isEmpty() && !host.equals(LOGIN_HOST)
+                        && !url.toLowerCase(Locale.ROOT).contains("sso");
 
                 if (stage == Stage.CHECKING) {
                     // 확실한 증거(조회 화면/로그아웃 버튼)가 있을 때만 로그인된 것으로 본다
-                    if (loggedIn) onLoggedIn();
+                    boolean manual = manualCheck;
+                    manualCheck = false;
+                    if (loggedIn || (manual && leftLoginPage)) onLoggedIn();
                     else { showStage(Stage.LOGIN_FORM); loginStatus.setText(""); }
                     return;
                 }
 
                 // LOGGING_IN
-                if (loggedIn) { onLoggedIn(); return; }
+                if (loggedIn || (submitted && leftLoginPage)) { onLoggedIn(); return; }
 
                 if (hasPw && !submitted) {
                     submitted = true;
@@ -458,9 +479,125 @@ public class MainActivity extends Activity {
         pwInput.setText("");
         String id = pendingId != null ? pendingId : getPreferences(MODE_PRIVATE).getString("id", "");
         userLabel.setText(id.isEmpty() ? "로그인됨" : id + " 님 로그인됨");
-        showStage(Stage.READY);
         CookieManager.getInstance().flush();
-        loadForm();
+        startOpeningHandbook();
+    }
+
+    // ------------------------------------------------------------------ 포털 → 수강편람
+
+    long handbookStartedAt, handbookClickedAt;
+    int handbookClicks, hoisted;
+    boolean menuOpened, triedFallback;
+    Runnable handbookTask;
+
+    void startOpeningHandbook() {
+        handbookStartedAt = System.currentTimeMillis();
+        handbookClicks = 0;
+        hoisted = 0;
+        menuOpened = false;
+        triedFallback = false;
+        formBox.removeAllViews();
+        showStage(Stage.OPENING_HANDBOOK);
+        searchStatus.setText("포털로 이동해서 수강편람을 여는 중…");
+        String cur = String.valueOf(web.getUrl());
+        if (!cur.startsWith("https://portal.yonsei.ac.kr")) web.loadUrl(PORTAL_URL);
+        else stepHandbook();
+    }
+
+    void scheduleHandbookStep(long ms) {
+        if (handbookTask != null) ui.removeCallbacks(handbookTask);
+        handbookTask = new Runnable() { public void run() { if (stage == Stage.OPENING_HANDBOOK) stepHandbook(); } };
+        ui.postDelayed(handbookTask, ms);
+    }
+
+    /** 수강편람 화면(드롭다운 2개 이상)이 나올 때까지 메뉴 열기 → 수강편람 클릭 → iframe 직접 열기 → 예전 주소 순으로 시도 */
+    void stepHandbook() {
+        if (stage != Stage.OPENING_HANDBOOK) return;
+        js("handbookState()", new ValueCallback<String>() {
+            public void onReceiveValue(String v) {
+                if (stage != Stage.OPENING_HANDBOOK) return;
+                JSONObject st;
+                try { st = new JSONObject(v); } catch (Exception e) { st = new JSONObject(); }
+                long now = System.currentTimeMillis();
+                if (st.optInt("selects") >= 2) { finishHandbook(true); return; }
+                if (now - handbookStartedAt > HANDBOOK_TIMEOUT_MS) { finishHandbook(false); return; }
+
+                JSONArray foreign = st.optJSONArray("foreign");
+                if (foreign != null && foreign.length() > 0 && hoisted < 3) {
+                    // 수강편람이 다른 주소의 iframe 안에 열려 있으면 그 페이지를 직접 연다(그래야 읽을 수 있음)
+                    hoisted++;
+                    web.loadUrl(foreign.optString(foreign.length() - 1));
+                    scheduleHandbookStep(5000);
+                    return;
+                }
+                if (handbookClicks < 2 && (handbookClicks == 0 || now - handbookClickedAt > 10000)) {
+                    js("openHandbook()", new ValueCallback<String>() {
+                        public void onReceiveValue(String r) {
+                            if (r.startsWith("ok")) {
+                                handbookClicks++;
+                                handbookClickedAt = System.currentTimeMillis();
+                                scheduleHandbookStep(2500);
+                            } else if (!menuOpened) {
+                                menuOpened = true;            // 메뉴가 접혀 있으면 펼친 뒤 다시 찾는다
+                                js("openMenu()", null);
+                                scheduleHandbookStep(1500);
+                            } else {
+                                tryFallbackOrWait();
+                            }
+                        }
+                    });
+                    return;
+                }
+                tryFallbackOrWait();
+            }
+        });
+    }
+
+    void tryFallbackOrWait() {
+        long elapsed = System.currentTimeMillis() - handbookStartedAt;
+        if (!triedFallback && elapsed > 15000) {
+            triedFallback = true;
+            searchStatus.setText("포털 메뉴에서 수강편람을 못 찾아서 학사 편람 주소를 직접 여는 중…");
+            web.loadUrl(HANDBOOK_FALLBACK_URL);
+        }
+        scheduleHandbookStep(2000);
+    }
+
+    void finishHandbook(boolean found) {
+        if (handbookTask != null) ui.removeCallbacks(handbookTask);
+        showStage(Stage.READY);
+        if (found) {
+            searchStatus.setText("");
+            loadForm();
+        } else {
+            searchStatus.setText("수강편람 화면을 자동으로 열지 못했어요. 오른쪽 아래 '사이트 화면 보기'를 눌러 포털에서 "
+                    + "수강편람을 직접 연 다음 '앱 화면으로'를 눌러 주세요.");
+        }
+    }
+
+    /** 새 창 대신 메인 웹뷰에서 열기: 임시 웹뷰로 주소만 받아 온다. */
+    void openInMainWindow(android.os.Message msg) {
+        final WebView temp = new WebView(this);
+        final boolean[] done = {false};
+        temp.setWebViewClient(new WebViewClient() {
+            void take(String url) {
+                if (done[0] || url == null || url.equals("about:blank")) return;
+                done[0] = true;
+                web.loadUrl(url);
+                ui.post(new Runnable() { public void run() { temp.destroy(); } });
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                take(r.getUrl().toString());
+                return true;
+            }
+            @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                take(url);
+                if (done[0]) v.stopLoading();
+            }
+        });
+        WebView.WebViewTransport tr = (WebView.WebViewTransport) msg.obj;
+        tr.setWebView(temp);
+        msg.sendToTarget();
     }
 
     void logout() {
@@ -473,7 +610,7 @@ public class MainActivity extends Activity {
         searchStatus.setText("");
         afterSettle = null;
         showStage(Stage.CHECKING);
-        web.loadUrl(START_URL);
+        web.loadUrl(PORTAL_URL);
     }
 
     // ------------------------------------------------------------------ 조회 조건

@@ -11,6 +11,11 @@
               "#passwd", "input[name=passwd]", "input[type=password]"],
     loginBtnText: ["로그인", "Login", "LOGIN"],
     logoutText: ["로그아웃", "Logout", "LOGOUT"],
+    // 포털에서 수강편람 메뉴 찾기
+    handbookText: ["수강편람", "학부수강편람", "편람"],
+    menuOpenText: ["전체메뉴", "전체 메뉴", "메뉴", "MENU", "Menu"],
+    menuOpenSel: [".btn_allmenu", ".allmenu", ".btn-allmenu", ".btn_menu", ".hamburger",
+                  "button[aria-label*='메뉴']", "a[title*='메뉴']", "button[title*='메뉴']"],
     searchBtnText: ["조회", "검색"],
     syllabusText: ["강의계획서", "계획서", "Syllabus"],
     popup: [".w2popup_window", "[role=dialog]", ".popup", ".layer_pop", ".layerPop", ".modal"],
@@ -129,8 +134,59 @@
         loggedIn: !hasPw && (selects >= 2 || logout),
         hasLoginLink: !hasPw && !!byText(SEL.loginBtnText, null, false),
         frames: document.querySelectorAll("iframe,frame").length,
+        host: location.hostname,
         url: location.href
       });
+    },
+
+    // 수강편람 화면인지(드롭다운 수) + 다른 도메인 iframe(직접 열어야 읽을 수 있음) 목록
+    handbookState: function () {
+      var selects = 0, ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var ss = ds[k].querySelectorAll("select");
+        for (var i = 0; i < ss.length; i++) if (visible(ss[i])) selects++;
+      }
+      var foreign = [];
+      var vw = window.innerWidth || 1;
+      for (var k2 = 0; k2 < ds.length; k2++) {
+        var fr = ds[k2].querySelectorAll("iframe,frame");
+        for (var j = 0; j < fr.length; j++) {
+          var ok = false;
+          try { ok = !!fr[j].contentDocument; } catch (e) {}
+          if (ok || !fr[j].src || fr[j].src.indexOf("http") !== 0) continue;
+          var r = fr[j].getBoundingClientRect();
+          if (r.width >= vw * 0.5 && r.height >= 150) foreign.push(fr[j].src);
+        }
+      }
+      return JSON.stringify({ selects: selects, foreign: foreign, url: location.href });
+    },
+
+    // 포털에서 '수강편람' 메뉴 클릭. 보이는 것이 없으면 숨은 메뉴 항목이라도 누른다
+    openHandbook: function () {
+      var el = byText(SEL.handbookText, null, false) || byText(SEL.handbookText, null, true);
+      if (!el) {
+        var groups = ["a,button", "li,span,div"];   // 링크/버튼을 먼저 찾는다
+        outer: for (var g = 0; g < groups.length; g++)
+        for (var t = 0; t < SEL.handbookText.length; t++) {
+          var ds = docs();
+          for (var k = 0; k < ds.length; k++) {
+            var els = ds[k].querySelectorAll(groups[g]);
+            for (var i = 0; i < els.length; i++)
+              if ((els[i].textContent || "").replace(/\s+/g, " ").trim() === SEL.handbookText[t]) { el = els[i]; break outer; }
+          }
+        }
+      }
+      if (!el) return "missing";
+      if (el.tagName !== "A" && el.closest("a")) el = el.closest("a");
+      click(el);
+      return "ok:" + (el.getAttribute("href") || "");
+    },
+
+    openMenu: function () {
+      var b = first(SEL.menuOpenSel) || byText(SEL.menuOpenText, null, false);
+      if (!b) return "missing";
+      click(b);
+      return "ok";
     },
 
     // 첫 화면에 로그인 칸 대신 '로그인' 버튼/링크만 있을 때 누른다
