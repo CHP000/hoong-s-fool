@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}수강편람 크롤러{% endblock %}</title>
+<style>
+  body { font-family: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+         max-width: 960px; margin: 40px auto; padding: 0 16px; color: #1d2733; }
+  h1 { color: #003876; font-size: 1.5rem; }
+  form.card { border: 1px solid #d6dde6; border-radius: 10px; padding: 24px; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input[type=text], input[type=password] { width: 100%; padding: 10px; box-sizing: border-box;
+         border: 1px solid #b9c4d0; border-radius: 6px; font-size: 1rem; }
+  button { margin-top: 18px; padding: 10px 20px; background: #003876; color: #fff;
+           border: 0; border-radius: 6px; font-size: 1rem; cursor: pointer; }
+  button:disabled { opacity: .6; }
+  .flash { background: #fdecea; color: #8a1c13; padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 20px; font-size: .9rem; }
+  th, td { border-bottom: 1px solid #e3e8ee; padding: 8px; text-align: left; vertical-align: top; }
+  th { background: #f3f6f9; }
+  details pre { white-space: pre-wrap; max-height: 300px; overflow: auto; background: #f7f9fb; padding: 8px; }
+  .row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .top { display: flex; justify-content: space-between; align-items: center; }
+</style>
+</head>
+<body>
+{% with messages = get_flashed_messages() %}
+  {% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}
+{% endwith %}
+{% block body %}{% endblock %}
+<script>
+  document.querySelectorAll("form.card").forEach(f => f.addEventListener("submit", () => {
+    const b = f.querySelector("button"); b.disabled = true; b.textContent = b.dataset.busy || "처리 중…";
+  }));
+</script>
+</body>
+</html>
