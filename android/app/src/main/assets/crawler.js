@@ -10,6 +10,7 @@
     loginPw: ["#loginPasswd", "input[name=loginPasswd]", "#password", "input[name=password]",
               "#passwd", "input[name=passwd]", "input[type=password]"],
     loginBtnText: ["로그인", "Login", "LOGIN"],
+    logoutText: ["로그아웃", "Logout", "LOGOUT"],
     searchBtnText: ["조회", "검색"],
     syllabusText: ["강의계획서", "계획서", "Syllabus"],
     popup: [".w2popup_window", "[role=dialog]", ".popup", ".layer_pop", ".layerPop", ".modal"],
@@ -114,8 +115,30 @@
   }
 
   window.__cc = {
+    // 로그인 여부는 '증거'가 있을 때만 true: 조회 드롭다운이 2개 이상 보이거나 로그아웃 버튼이 보임
     loginState: function () {
-      return JSON.stringify({ hasPw: !!first(SEL.loginPw), url: location.href, title: document.title });
+      var hasPw = !!first(SEL.loginPw);
+      var selects = 0, ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var ss = ds[k].querySelectorAll("select");
+        for (var i = 0; i < ss.length; i++) if (visible(ss[i])) selects++;
+      }
+      var logout = !!byText(SEL.logoutText, null, true);
+      return JSON.stringify({
+        hasPw: hasPw,
+        loggedIn: !hasPw && (selects >= 2 || logout),
+        hasLoginLink: !hasPw && !!byText(SEL.loginBtnText, null, false),
+        frames: document.querySelectorAll("iframe,frame").length,
+        url: location.href
+      });
+    },
+
+    // 첫 화면에 로그인 칸 대신 '로그인' 버튼/링크만 있을 때 누른다
+    clickLoginLink: function () {
+      var b = byText(SEL.loginBtnText, null, false);
+      if (!b) return "missing";
+      click(b);
+      return "ok";
     },
 
     doLogin: function (id, pw) {

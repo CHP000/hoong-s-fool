@@ -18,7 +18,6 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.InputType;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -93,6 +92,8 @@ public class MainActivity extends Activity {
     String pendingId, pendingPw;
     boolean submitted;
     long submittedAt;
+    boolean clickedLoginLink;
+    int loginToken;
     String lastAlert;
     long loginStartedAt;
     Runnable settleTask;
@@ -120,6 +121,7 @@ public class MainActivity extends Activity {
 
         web = new WebView(this);
         setupWebView(web);
+        setWebInputEnabled(false);   // 앱 화면이 떠 있는 동안 숨은 사이트가 키보드 입력을 가로채지 않게
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
         ScrollView scroll = new ScrollView(this);
@@ -167,10 +169,7 @@ public class MainActivity extends Activity {
         idInput.setText(prefs.getString("id", ""));
         loginPanel.addView(idInput);
         pwInput = input("비밀번호", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        pwInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        pwInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            public boolean onEditorAction(TextView v, int a, KeyEvent e) { startLogin(); return true; }
-        });
+        pwInput.setImeOptions(EditorInfo.IME_ACTION_DONE);   // 완료 = 키보드만 닫힘. 로그인은 버튼으로만
         loginPanel.addView(pwInput);
         saveId = new CheckBox(this);
         saveId.setText("아이디 저장");
@@ -259,7 +258,25 @@ public class MainActivity extends Activity {
     void setSiteVisible(boolean show) {
         appLayer.setVisibility(show ? View.GONE : View.VISIBLE);
         toggleBtn.setText(show ? "앱 화면으로" : "사이트 화면 보기");
-        if (!show && stage == Stage.READY && formBox.getChildCount() == 0) loadForm();
+        setWebInputEnabled(show);
+        if (show) return;
+        if (stage == Stage.READY) {
+            if (formBox.getChildCount() == 0) loadForm();
+        } else if (stage == Stage.LOGIN_FORM) {
+            // 사이트 화면에서 직접 로그인했을 수 있으니 다시 확인
+            showStage(Stage.CHECKING);
+            checkLogin();
+        }
+    }
+
+    void setWebInputEnabled(boolean on) {
+        web.setFocusable(on);
+        web.setFocusableInTouchMode(on);
+        web.setDescendantFocusability(on ? ViewGroup.FOCUS_AFTER_DESCENDANTS : ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (!on) {
+            web.clearFocus();
+            web.evaluateJavascript("try{document.activeElement&&document.activeElement.blur()}catch(e){}", null);
+        }
     }
 
     // ------------------------------------------------------------------ 웹뷰
@@ -350,27 +367,37 @@ public class MainActivity extends Activity {
         pendingId = id;
         pendingPw = pw;
         submitted = false;
+        clickedLoginLink = false;
+        final int token = ++loginToken;
         lastAlert = null;
         loginStartedAt = System.currentTimeMillis();
         showStage(Stage.LOGGING_IN);
         loginStatus.setText("로그인하는 중… (10~20초 걸릴 수 있어요)");
         web.loadUrl(START_URL);
-        ui.postDelayed(new Runnable() { public void run() { loginTimeoutCheck(); } }, LOGIN_TIMEOUT_MS);
+        ui.postDelayed(new Runnable() { public void run() { if (token == loginToken) loginTimeoutCheck(); } }, LOGIN_TIMEOUT_MS);
     }
 
     void checkLogin() {
+        final Stage at = stage;
         js("loginState()", new ValueCallback<String>() {
             public void onReceiveValue(String v) {
-                boolean hasPw;
-                try { hasPw = new JSONObject(v).getBoolean("hasPw"); }
-                catch (Exception e) { hasPw = false; }
+                if (stage != at) return;
+                JSONObject st;
+                try { st = new JSONObject(v); } catch (Exception e) { st = new JSONObject(); }
+                boolean hasPw = st.optBoolean("hasPw");
+                boolean loggedIn = st.optBoolean("loggedIn");
+                boolean hasLoginLink = st.optBoolean("hasLoginLink");
 
                 if (stage == Stage.CHECKING) {
-                    if (hasPw) { showStage(Stage.LOGIN_FORM); loginStatus.setText(""); }
-                    else onLoggedIn();      // 쿠키가 살아 있어서 이미 로그인된 상태
+                    // 확실한 증거(조회 화면/로그아웃 버튼)가 있을 때만 로그인된 것으로 본다
+                    if (loggedIn) onLoggedIn();
+                    else { showStage(Stage.LOGIN_FORM); loginStatus.setText(""); }
                     return;
                 }
+
                 // LOGGING_IN
+                if (loggedIn) { onLoggedIn(); return; }
+
                 if (hasPw && !submitted) {
                     submitted = true;
                     submittedAt = System.currentTimeMillis();
@@ -378,26 +405,49 @@ public class MainActivity extends Activity {
                     js("doLogin(" + q(pendingId) + "," + q(pendingPw) + ")", new ValueCallback<String>() {
                         public void onReceiveValue(String r) {
                             if (!"submitted".equals(r)) loginFailed("로그인 입력칸을 찾지 못했어요. '사이트 화면 보기'로 직접 로그인해 보세요. (" + r + ")");
-                            else onPageLoaded();   // 화면 이동 없이 처리되는 로그인도 다시 확인
+                            else recheckSoon();   // 화면 이동 없이 처리되는 로그인도 다시 확인
                         }
                     });
-                } else if (hasPw && lastAlert == null && System.currentTimeMillis() - submittedAt < 8000) {
-                    onPageLoaded();     // 아직 처리 중일 수 있으니 조금 더 기다린다
-                } else if (hasPw) {
-                    loginFailed(lastAlert != null ? lastAlert : "아이디 또는 비밀번호를 확인해 주세요.");
-                } else {
-                    onLoggedIn();
+                    return;
                 }
+                if (submitted && lastAlert != null) { loginFailed(lastAlert); return; }
+                if (hasPw && submitted && System.currentTimeMillis() - submittedAt > 8000) {
+                    loginFailed("아이디 또는 비밀번호를 확인해 주세요.");
+                    return;
+                }
+                if (!hasPw && !submitted && hasLoginLink && !clickedLoginLink) {
+                    // 첫 화면에 로그인 칸 대신 '로그인' 버튼만 있는 경우
+                    clickedLoginLink = true;
+                    js("clickLoginLink()", null);
+                }
+                recheckSoon();   // 아직 결과가 안 나왔으면 계속 확인 (최대 30초)
             }
         });
     }
 
+    Runnable recheckTask;
+
+    void recheckSoon() {
+        final int token = loginToken;
+        if (recheckTask != null) ui.removeCallbacks(recheckTask);   // 확인 예약은 항상 하나만
+        recheckTask = new Runnable() {
+            public void run() {
+                if (stage == Stage.LOGGING_IN && token == loginToken && afterSettle == null) checkLogin();
+            }
+        };
+        ui.postDelayed(recheckTask, 1500);
+    }
+
     void loginTimeoutCheck() {
         if (stage == Stage.LOGGING_IN && System.currentTimeMillis() - loginStartedAt >= LOGIN_TIMEOUT_MS - 100)
-            loginFailed("응답이 없어요. '사이트 화면 보기'로 상황을 확인해 주세요.");
+            loginFailed(submitted
+                    ? "로그인이 됐는지 확인하지 못했어요. '사이트 화면 보기'로 상황을 확인해 주세요. 사이트에서 직접 로그인한 뒤 '앱 화면으로'를 누르면 이어서 쓸 수 있어요."
+                    : "로그인 입력칸을 찾지 못했어요. '사이트 화면 보기'로 직접 로그인한 뒤 '앱 화면으로'를 눌러 주세요.");
     }
 
     void loginFailed(String msg) {
+        if (stage != Stage.LOGGING_IN) return;
+        loginToken++;
         pendingPw = null;
         showStage(Stage.LOGIN_FORM);
         loginStatus.setText("로그인 실패: " + msg);
