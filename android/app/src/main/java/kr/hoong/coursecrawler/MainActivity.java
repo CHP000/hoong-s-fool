@@ -68,11 +68,11 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
 
-    /** 1단계: 연세 통합로그인 */
+    /** 통합로그인 주소 (포털에서 로그인 버튼을 못 찾았을 때 직접 연다) */
     static final String LOGIN_URL = "https://infra.yonsei.ac.kr/sso/PmSSOService";
     static final String LOGIN_HOST = "infra.yonsei.ac.kr";
-    /** 2단계: 로그인 후 포털로 이동해서 수강편람 메뉴를 연다 */
-    static final String PORTAL_URL = "https://portal.yonsei.ac.kr/ui/index.html#";
+    /** 포털 메인. 여기서 '로그인'을 눌러 통합로그인으로 들어가고, 로그인 후 여기서 수강편람 메뉴를 연다 */
+    static final String PORTAL_URL = "https://portal.yonsei.ac.kr/ui/index.html";
     /** 포털 메뉴를 못 찾았을 때 마지막으로 시도하는 학사 편람 주소 */
     static final String HANDBOOK_FALLBACK_URL =
             "https://underwood1.yonsei.ac.kr/com/lgin/SsoCtr/initExtPageWork.do?link=handbStdntMobl";
@@ -99,7 +99,8 @@ public class MainActivity extends Activity {
     String pendingId, pendingPw;
     boolean submitted;
     long submittedAt;
-    boolean clickedLoginLink;
+    int loginLinkClicks;
+    boolean openedLoginUrl;
     boolean manualCheck;
     int loginToken;
     String lastAlert;
@@ -381,13 +382,14 @@ public class MainActivity extends Activity {
         pendingId = id;
         pendingPw = pw;
         submitted = false;
-        clickedLoginLink = false;
+        loginLinkClicks = 0;
+        openedLoginUrl = false;
         final int token = ++loginToken;
         lastAlert = null;
         loginStartedAt = System.currentTimeMillis();
         showStage(Stage.LOGGING_IN);
-        loginStatus.setText("로그인하는 중… (10~20초 걸릴 수 있어요)");
-        web.loadUrl(LOGIN_URL);
+        loginStatus.setText("포털에서 로그인 페이지로 들어가는 중…");
+        web.loadUrl(PORTAL_URL);   // 메인 페이지 → '로그인' 버튼 → 통합로그인 순서로 들어간다
         ui.postDelayed(new Runnable() { public void run() { if (token == loginToken) loginTimeoutCheck(); } }, LOGIN_TIMEOUT_MS);
     }
 
@@ -420,6 +422,7 @@ public class MainActivity extends Activity {
                 if (loggedIn || (submitted && leftLoginPage)) { onLoggedIn(); return; }
 
                 if (hasPw && !submitted) {
+                    loginStatus.setText("로그인하는 중… (10~20초 걸릴 수 있어요)");
                     submitted = true;
                     submittedAt = System.currentTimeMillis();
                     lastAlert = null;
@@ -436,10 +439,18 @@ public class MainActivity extends Activity {
                     loginFailed("아이디 또는 비밀번호를 확인해 주세요.");
                     return;
                 }
-                if (!hasPw && !submitted && hasLoginLink && !clickedLoginLink) {
-                    // 첫 화면에 로그인 칸 대신 '로그인' 버튼만 있는 경우
-                    clickedLoginLink = true;
-                    js("clickLoginLink()", null);
+                if (!hasPw && !submitted) {
+                    long waited = System.currentTimeMillis() - loginStartedAt;
+                    if (hasLoginLink && loginLinkClicks < 2
+                            && (loginLinkClicks == 0 || waited > 8000)) {
+                        // 포털 메인의 '로그인' 버튼을 눌러 통합로그인 페이지로 들어간다
+                        loginLinkClicks++;
+                        js("clickLoginLink()", null);
+                    } else if (!openedLoginUrl && waited > (hasLoginLink ? 14000 : 6000)) {
+                        // 버튼을 못 찾았거나 눌러도 안 넘어가면 통합로그인 주소를 직접 연다
+                        openedLoginUrl = true;
+                        web.loadUrl(LOGIN_URL);
+                    }
                 }
                 recheckSoon();   // 아직 결과가 안 나왔으면 계속 확인 (최대 30초)
             }

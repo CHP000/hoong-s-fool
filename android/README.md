@@ -14,8 +14,9 @@
 
 1. 앱을 열고 연세포털 아이디/비밀번호로 로그인합니다. 비밀번호는 저장하지 않습니다.
    앱은 다음 순서로 자동 진행합니다.
-   - 통합로그인(`infra.yonsei.ac.kr/sso/PmSSOService`)에서 로그인
-   - 포털(`portal.yonsei.ac.kr/ui/index.html#`)로 이동해 **수강편람** 메뉴 열기
+   - 포털 메인(`portal.yonsei.ac.kr/ui/index.html`)에서 **로그인** 버튼을 눌러 통합로그인으로 들어가 로그인
+     (버튼을 못 찾으면 `infra.yonsei.ac.kr/sso/PmSSOService` 를 직접 엶)
+   - 로그인 후 포털로 돌아와 **수강편람** 메뉴 열기
    - 메뉴를 못 찾으면 학사 편람 주소 직접 열기
 
    로그인 쿠키는 남아 있어서, 다음에 열면 바로 진행될 수 있습니다.
